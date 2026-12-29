@@ -1,7 +1,7 @@
 import csv
 from collections import Counter
-from pathlib import Path
 from io import StringIO
+from pathlib import Path
 
 from sf3500_manager.domain.models.catalog_entry import (
     CatalogAnalysis,
@@ -56,9 +56,7 @@ class CatalogParser:
                     invalid_rows.append(line_number)
                     continue
 
-                filename, title, localized_title = (
-                    value.strip() for value in row
-                )
+                filename, title, localized_title = (value.strip() for value in row)
 
                 if not filename or not title:
                     invalid_rows.append(line_number)
@@ -104,11 +102,9 @@ class CatalogParser:
         # Devuelve nombres únicos en el diagnóstico.
         duplicates = list(dict.fromkeys(duplicates))
 
-        missing = list(dict.fromkeys(
-            entry.filename
-            for entry in entries
-            if not entry.file_exists
-        ))
+        missing = list(
+            dict.fromkeys(entry.filename for entry in entries if not entry.file_exists)
+        )
 
         return CatalogAnalysis(
             csv_path=str(path.resolve()),

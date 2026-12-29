@@ -12,6 +12,7 @@ class CatalogEntry:
     @property
     def extension(self) -> str:
         from pathlib import PurePath
+
         return PurePath(self.filename).suffix.lower()
 
 

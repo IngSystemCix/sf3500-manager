@@ -1,7 +1,9 @@
 from pathlib import Path
+from typing import ClassVar
 
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.binding import Binding
+from textual.containers import Vertical
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Static
 
@@ -11,8 +13,7 @@ from sf3500_manager.infrastructure.storage.drive_detector import format_bytes
 
 
 class CSVInspectorScreen(Screen):
-
-    BINDINGS = [
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         ("escape", "go_back", "Volver"),
         ("q", "quit", "Salir"),
     ]
@@ -109,18 +110,14 @@ class CSVInspectorScreen(Screen):
         metadata = self.query_one("#metadata", Static)
 
         if not result.is_readable:
-            metadata.update(
-                f"NO SE PUDO INSPECCIONAR\n\n{result.error}"
-            )
+            metadata.update(f"NO SE PUDO INSPECCIONAR\n\n{result.error}")
             self.query_one("#status", Static).update(
                 "No se pudo interpretar el archivo."
             )
             return
 
         header_status = (
-            "Detectado"
-            if result.has_header
-            else "No detectado (columnas genéricas)"
+            "Detectado" if result.has_header else "No detectado (columnas genéricas)"
         )
 
         metadata.update(
@@ -139,12 +136,10 @@ class CSVInspectorScreen(Screen):
         table.add_columns(*result.columns)
 
         for index, row in enumerate(result.rows):
-            normalized_row = row[:len(result.columns)]
+            normalized_row = row[: len(result.columns)]
 
             if len(normalized_row) < len(result.columns):
-                normalized_row += [""] * (
-                    len(result.columns) - len(normalized_row)
-                )
+                normalized_row += [""] * (len(result.columns) - len(normalized_row))
 
             table.add_row(
                 *normalized_row,

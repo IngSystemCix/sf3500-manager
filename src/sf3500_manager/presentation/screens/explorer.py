@@ -1,25 +1,27 @@
 from pathlib import Path
+from typing import ClassVar
 
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Input, Static
 
 from sf3500_manager.domain.models.game_file import GameFile
+from sf3500_manager.infrastructure.storage.drive_detector import format_bytes
 from sf3500_manager.infrastructure.storage.game_repository import (
     GameRepository,
-)
-from sf3500_manager.infrastructure.storage.drive_detector import format_bytes
-from sf3500_manager.presentation.screens.csv_inspector import (
-    CSVInspectorScreen,
 )
 from sf3500_manager.presentation.screens.catalog_inspector import (
     CatalogInspectorScreen,
 )
+from sf3500_manager.presentation.screens.csv_inspector import (
+    CSVInspectorScreen,
+)
+
 
 class ExplorerScreen(Screen):
-
-    BINDINGS = [
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         ("escape", "go_back", "Volver"),
         ("r", "refresh", "Actualizar"),
         ("q", "quit", "Salir"),
@@ -145,9 +147,7 @@ class ExplorerScreen(Screen):
     def load_files(self) -> None:
         try:
             self.files = self.repository.list_files(self.directory)
-            self.apply_filter(
-                self.query_one("#search", Input).value
-            )
+            self.apply_filter(self.query_one("#search", Input).value)
         except (OSError, ValueError) as error:
             self.query_one("#status", Static).update(str(error))
 
@@ -157,8 +157,7 @@ class ExplorerScreen(Screen):
         self.filtered_files = [
             item
             for item in self.files
-            if normalized in item.name.lower()
-            or normalized in item.extension.lower()
+            if normalized in item.name.lower() or normalized in item.extension.lower()
         ]
 
         table = self.query_one("#file-table", DataTable)
@@ -167,9 +166,9 @@ class ExplorerScreen(Screen):
         for index, item in enumerate(self.filtered_files):
             table.add_row(
                 item.filename,
-                "Directorio" if item.is_directory else (
-                    item.extension or "Sin extensión"
-                ),
+                "Directorio"
+                if item.is_directory
+                else (item.extension or "Sin extensión"),
                 format_bytes(item.size),
                 key=str(index),
             )
@@ -230,10 +229,6 @@ class ExplorerScreen(Screen):
             return
 
         if selected_file.filename.lower() == "filelist.csv":
-            self.app.push_screen(
-                CatalogInspectorScreen(selected_file.path)
-            )
+            self.app.push_screen(CatalogInspectorScreen(selected_file.path))
         elif selected_file.extension == ".csv":
-            self.app.push_screen(
-                CSVInspectorScreen(selected_file.path)
-            )
+            self.app.push_screen(CSVInspectorScreen(selected_file.path))

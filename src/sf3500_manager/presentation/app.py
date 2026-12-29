@@ -1,5 +1,7 @@
+from typing import ClassVar
 
 from textual.app import App, ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import (
     Button,
@@ -14,16 +16,14 @@ from sf3500_manager.infrastructure.storage.drive_detector import (
     detect_drives,
     format_bytes,
 )
-
 from sf3500_manager.presentation.screens.dashboard import DashboardScreen
 
 
 class SF3500App(App[None]):
-
     TITLE = "SF3500 MANAGER"
     SUB_TITLE = "SD CARD MANAGEMENT"
 
-    BINDINGS = [
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         ("r", "refresh", "Actualizar"),
         ("enter", "select_drive", "Seleccionar"),
         ("q", "quit", "Salir"),
@@ -190,7 +190,7 @@ class SF3500App(App[None]):
             return
 
         for drive in self.drives:
-            status = "RECONOCIDA" if drive.is_sf3500 else "POR ANALIZAR"
+            status = "RECONOCIDA" if drive.is_sf3500() else "POR ANALIZAR"
 
             table.add_row(
                 drive.mountpoint,
@@ -219,7 +219,7 @@ class SF3500App(App[None]):
     def show_drive_details(self, drive: DriveInfo) -> None:
         status = (
             "SF3500 DETECTADA"
-            if drive.is_sf3500
+            if drive.is_sf3500()
             else "UNIDAD EXTRAÍBLE / SIN CONFIRMAR"
         )
 

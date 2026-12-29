@@ -1,20 +1,23 @@
+from pathlib import Path
+from typing import ClassVar
+
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Static
-from pathlib import Path
 
 from sf3500_manager.domain.models.sd_analysis import SDAnalysis
-from sf3500_manager.infrastructure.storage.sd_scanner import SDScanner
 from sf3500_manager.infrastructure.storage.drive_detector import (
     DriveInfo,
     format_bytes,
 )
+from sf3500_manager.infrastructure.storage.sd_scanner import SDScanner
 from sf3500_manager.presentation.screens.explorer import ExplorerScreen
 
-class DashboardScreen(Screen):
 
-    BINDINGS = [
+class DashboardScreen(Screen):
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         ("r", "refresh", "Analizar nuevamente"),
         ("escape", "go_back", "Volver"),
         ("q", "quit", "Salir"),
@@ -162,7 +165,7 @@ class DashboardScreen(Screen):
         try:
             analysis = SDScanner().scan(self.drive.mountpoint)
             self.app.call_from_thread(self.show_analysis, analysis)
-        except Exception as error:
+        except OSError as error:
             self.app.call_from_thread(
                 self.show_error,
                 str(error),
@@ -206,9 +209,7 @@ class DashboardScreen(Screen):
         )
 
     def action_refresh(self) -> None:
-        self.query_one("#status", Static).update(
-            "Actualizando inventario..."
-        )
+        self.query_one("#status", Static).update("Actualizando inventario...")
         self.run_worker(
             self.scan_sd,
             thread=True,
@@ -232,7 +233,8 @@ class DashboardScreen(Screen):
 
         system = next(
             (
-                item for item in self.analysis.systems
+                item
+                for item in self.analysis.systems
                 if item.directory == directory_name
             ),
             None,
@@ -243,6 +245,4 @@ class DashboardScreen(Screen):
 
         directory_path = Path(self.drive.mountpoint) / system.directory
 
-        self.app.push_screen(
-            ExplorerScreen(directory_path)
-        )
+        self.app.push_screen(ExplorerScreen(directory_path))

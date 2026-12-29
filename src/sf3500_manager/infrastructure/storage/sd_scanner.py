@@ -4,7 +4,6 @@ from pathlib import Path
 from sf3500_manager.domain.models.sd_analysis import SDAnalysis
 from sf3500_manager.domain.models.system_info import SystemInfo
 
-
 # Directorios observados en la estructura de la SF3500.
 # La clasificación es provisional hasta verificar su contenido.
 KNOWN_DIRECTORIES = {
@@ -32,13 +31,10 @@ KNOWN_DIRECTORIES = {
 PENDING_DIRECTORIES = {"roms", "cubegm"}
 PROTECTED_DIRECTORIES = {"rootfs"}
 
-IMAGE_EXTENSIONS = {
-    ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"
-}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"}
 
 
 class SDScanner:
-
     def scan(self, root_path: str | Path) -> SDAnalysis:
         root = Path(root_path)
 
@@ -107,8 +103,7 @@ class SDScanner:
             # Evita recorrer enlaces simbólicos y directorios img
             # como parte del inventario de juegos.
             dirs[:] = [
-                name for name in dirs
-                if not (Path(current_root) / name).is_symlink()
+                name for name in dirs if not (Path(current_root) / name).is_symlink()
             ]
 
             for filename in files:
@@ -158,9 +153,8 @@ class SDScanner:
             # El recorrido continúa cuando un subdirectorio no es accesible.
             return
 
-        for current_root, dirs, files in os.walk(
+        yield from os.walk(
             directory,
             followlinks=False,
             onerror=on_error,
-        ):
-            yield current_root, dirs, files
+        )

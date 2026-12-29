@@ -1,5 +1,6 @@
 import csv
 from pathlib import Path
+from typing import ClassVar
 
 from sf3500_manager.domain.models.csv_info import CSVInfo
 
@@ -7,16 +8,16 @@ from sf3500_manager.domain.models.csv_info import CSVInfo
 class CSVInspector:
     """Inspecciona archivos CSV sin modificarlos."""
 
-    DELIMITERS = [",", ";", "\t", "|"]
+    DELIMITERS: ClassVar[list[str]] = [",", ";", "\t", "|"]
 
-    ENCODINGS = [
+    ENCODINGS: ClassVar[list[str]] = [
         "utf-8-sig",
         "utf-16",
         "cp1252",
         "latin-1",
     ]
 
-    SAMPLE_SIZE = 64 * 1024
+    SAMPLE_SIZE: ClassVar[int] = 64 * 1024
     PREVIEW_LIMIT = 12
 
     def inspect(self, csv_path: str | Path) -> CSVInfo:
@@ -63,8 +64,7 @@ class CSVInspector:
                     expected_columns = len(first_row)
                 else:
                     columns = [
-                        f"Columna {index + 1}"
-                        for index in range(len(first_row))
+                        f"Columna {index + 1}" for index in range(len(first_row))
                     ]
                     expected_columns = len(first_row)
 
@@ -104,7 +104,7 @@ class CSVInspector:
             return self._error(path, str(error))
 
     def _read_sample(self, path: Path) -> tuple[str, str]:
-        raw = path.read_bytes()[:self.SAMPLE_SIZE]
+        raw = path.read_bytes()[: self.SAMPLE_SIZE]
 
         for encoding in self.ENCODINGS:
             try:
@@ -126,10 +126,7 @@ class CSVInspector:
         except csv.Error:
             pass
 
-        lines = [
-            line for line in sample.splitlines()
-            if line.strip()
-        ][:20]
+        lines = [line for line in sample.splitlines() if line.strip()][:20]
 
         if not lines:
             return ","
@@ -138,8 +135,7 @@ class CSVInspector:
 
         for delimiter in self.DELIMITERS:
             counts = [
-                len(next(csv.reader([line], delimiter=delimiter)))
-                for line in lines
+                len(next(csv.reader([line], delimiter=delimiter))) for line in lines
             ]
 
             consistent = len(set(counts)) == 1
@@ -162,16 +158,24 @@ class CSVInspector:
         normalized = [value.strip().lower() for value in row]
 
         known_header_words = {
-            "name", "filename", "file", "path",
-            "title", "game", "image", "img",
-            "rom", "id", "nombre", "archivo",
-            "ruta", "juego", "portada",
+            "name",
+            "filename",
+            "file",
+            "path",
+            "title",
+            "game",
+            "image",
+            "img",
+            "rom",
+            "id",
+            "nombre",
+            "archivo",
+            "ruta",
+            "juego",
+            "portada",
         }
 
-        return any(
-            value in known_header_words
-            for value in normalized
-        )
+        return any(value in known_header_words for value in normalized)
 
     @staticmethod
     def _error(path: Path, message: str) -> CSVInfo:

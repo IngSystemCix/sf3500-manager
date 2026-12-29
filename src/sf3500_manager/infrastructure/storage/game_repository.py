@@ -4,7 +4,6 @@ from sf3500_manager.domain.models.game_file import GameFile
 
 
 class GameRepository:
-
     def list_files(self, directory: str | Path) -> list[GameFile]:
         root = Path(directory)
 
@@ -22,9 +21,7 @@ class GameRepository:
                     files.append(GameFile.from_path(item))
 
         except (PermissionError, OSError) as error:
-            raise OSError(
-                f"No se pudo leer el directorio {root}: {error}"
-            ) from error
+            raise OSError(f"No se pudo leer el directorio {root}: {error}") from error
 
         return sorted(
             files,

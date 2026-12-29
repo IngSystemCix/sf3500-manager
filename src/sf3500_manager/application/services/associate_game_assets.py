@@ -4,10 +4,7 @@ from pathlib import Path
 from sf3500_manager.domain.models.catalog_entry import CatalogEntry
 from sf3500_manager.domain.models.game_assets import GameAssets
 
-
-IMAGE_EXTENSIONS = {
-    ".png", ".jpg", ".jpeg", ".webp", ".bmp"
-}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
 
 def normalize_name(value: str) -> str:
@@ -16,15 +13,10 @@ def normalize_name(value: str) -> str:
     value = unicodedata.normalize("NFKC", value)
     value = value.casefold().strip()
 
-    return "".join(
-        character
-        for character in value
-        if character.isalnum()
-    )
+    return "".join(character for character in value if character.isalnum())
 
 
 class AssociateGameAssetsService:
-
     def execute(
         self,
         system_directory: str | Path,
@@ -53,29 +45,21 @@ class AssociateGameAssetsService:
             cover_candidates = image_index.get(title_key, [])
 
             if not cover_candidates:
-                filename_key = normalize_name(
-                    Path(entry.filename).stem
-                )
+                filename_key = normalize_name(Path(entry.filename).stem)
                 cover_candidates = image_index.get(filename_key, [])
 
             cover_candidates = list(dict.fromkeys(cover_candidates))
 
             cover_path = (
-                str(cover_candidates[0])
-                if len(cover_candidates) == 1
-                else None
+                str(cover_candidates[0]) if len(cover_candidates) == 1 else None
             )
 
             results.append(
                 GameAssets(
                     entry=entry,
-                    game_file_path=(
-                        str(game_path) if game_path else None
-                    ),
+                    game_file_path=(str(game_path) if game_path else None),
                     cover_path=cover_path,
-                    cover_candidates=tuple(
-                        str(path) for path in cover_candidates
-                    ),
+                    cover_candidates=tuple(str(path) for path in cover_candidates),
                     ambiguous_cover=len(cover_candidates) > 1,
                 )
             )
