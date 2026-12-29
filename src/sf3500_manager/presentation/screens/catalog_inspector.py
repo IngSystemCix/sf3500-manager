@@ -288,8 +288,12 @@ class CatalogInspectorScreen(Screen):
         self,
         event: DataTable.RowHighlighted,
     ) -> None:
+        row_value = event.row_key.value
+        if row_value is None:
+            return
+
         try:
-            index = int(event.row_key.value)
+            index = int(row_value)
         except (ValueError, AttributeError):
             return
 
@@ -315,7 +319,7 @@ class CatalogInspectorScreen(Screen):
         )
 
         # PORTADA
-        if asset.has_cover:
+        if asset.has_cover and asset.cover_path is not None:
             cover_path = Path(asset.cover_path)
 
             try:
@@ -352,7 +356,7 @@ class CatalogInspectorScreen(Screen):
                 )
 
         # ARCHIVO DEL JUEGO
-        if asset.has_game_file:
+        if asset.has_game_file and asset.game_file_path is not None:
             game_path = Path(asset.game_file_path)
 
             try:
