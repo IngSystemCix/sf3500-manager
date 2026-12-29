@@ -10,7 +10,12 @@ from sf3500_manager.infrastructure.storage.game_repository import (
     GameRepository,
 )
 from sf3500_manager.infrastructure.storage.drive_detector import format_bytes
-
+from sf3500_manager.presentation.screens.csv_inspector import (
+    CSVInspectorScreen,
+)
+from sf3500_manager.presentation.screens.catalog_inspector import (
+    CatalogInspectorScreen,
+)
 
 class ExplorerScreen(Screen):
 
@@ -206,3 +211,29 @@ class ExplorerScreen(Screen):
 
     def action_go_back(self) -> None:
         self.app.pop_screen()
+
+    def on_data_table_row_selected(
+        self,
+        event: DataTable.RowSelected,
+    ) -> None:
+        if event.row_key is None or event.row_key.value is None:
+            return
+
+        index = int(event.row_key.value)
+
+        if not 0 <= index < len(self.filtered_files):
+            return
+
+        selected_file = self.filtered_files[index]
+
+        if selected_file.is_directory:
+            return
+
+        if selected_file.filename.lower() == "filelist.csv":
+            self.app.push_screen(
+                CatalogInspectorScreen(selected_file.path)
+            )
+        elif selected_file.extension == ".csv":
+            self.app.push_screen(
+                CSVInspectorScreen(selected_file.path)
+            )
