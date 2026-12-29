@@ -2,6 +2,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Static
+from pathlib import Path
 
 from sf3500_manager.domain.models.sd_analysis import SDAnalysis
 from sf3500_manager.infrastructure.storage.sd_scanner import SDScanner
@@ -9,7 +10,7 @@ from sf3500_manager.infrastructure.storage.drive_detector import (
     DriveInfo,
     format_bytes,
 )
-
+from sf3500_manager.presentation.screens.explorer import ExplorerScreen
 
 class DashboardScreen(Screen):
 
@@ -216,3 +217,32 @@ class DashboardScreen(Screen):
 
     def action_go_back(self) -> None:
         self.app.pop_screen()
+
+    def on_data_table_row_selected(
+        self,
+        event: DataTable.RowSelected,
+    ) -> None:
+        if self.analysis is None:
+            return
+
+        if event.row_key is None:
+            return
+
+        directory_name = str(event.row_key.value)
+
+        system = next(
+            (
+                item for item in self.analysis.systems
+                if item.directory == directory_name
+            ),
+            None,
+        )
+
+        if system is None:
+            return
+
+        directory_path = Path(self.drive.mountpoint) / system.directory
+
+        self.app.push_screen(
+            ExplorerScreen(directory_path)
+        )
