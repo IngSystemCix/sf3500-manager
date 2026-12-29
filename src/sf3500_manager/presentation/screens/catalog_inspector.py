@@ -18,6 +18,11 @@ from sf3500_manager.application.services.catalog_deduplication import (
     CatalogDeduplicationService,
 )
 from sf3500_manager.application.services.catalog_merge import CatalogMergeService
+from sf3500_manager.application.services.delete_games import (
+    DeleteGamesService,
+    GameDeletionPlan,
+    GameDeletionResult,
+)
 from sf3500_manager.domain.models.catalog_duplicate import (
     CatalogDeduplicationResult,
 )
@@ -26,6 +31,12 @@ from sf3500_manager.domain.models.catalog_merge import CatalogMergeResult
 from sf3500_manager.domain.models.game_assets import GameAssets
 from sf3500_manager.infrastructure.csv.catalog_parser import CatalogParser
 from sf3500_manager.infrastructure.csv.catalog_writer import CatalogWriter
+from sf3500_manager.presentation.screens.catalog_delete_confirm import (
+    CatalogDeleteConfirmScreen,
+)
+from sf3500_manager.presentation.screens.catalog_delete_selection import (
+    CatalogDeleteSelectionScreen,
+)
 from sf3500_manager.presentation.screens.catalog_duplicates import (
     CatalogDuplicatesScreen,
 )
@@ -41,6 +52,7 @@ class CatalogInspectorScreen(Screen):
         ("q", "quit", "Salir"),
         ("d", "show_duplicates", "Duplicados"),
         ("m", "merge_catalog", "Consolidar"),
+        ("x", "delete_games", "Eliminar juegos"),
     ]
 
     CSS = """
@@ -135,6 +147,8 @@ class CatalogInspectorScreen(Screen):
 
         self.pending_merge_entries: list[CatalogEntry] = []
 
+        self.pending_deletion_plan: GameDeletionPlan | None = None
+
     def compose(self) -> ComposeResult:
         yield Header()
 
@@ -179,7 +193,8 @@ class CatalogInspectorScreen(Screen):
                     )
 
             yield Static(
-                "↑ ↓ Navegar | D Duplicados | M Consolidar | ESC Volver",
+                "↑ ↓ Navegar | D Duplicados | M Consolidar | "
+                "X Eliminar juegos | ESC Volver",
                 id="status",
             )
 
@@ -692,4 +707,202 @@ class CatalogInspectorScreen(Screen):
             f"No se pudo consolidar el catálogo: {message}",
             severity="error",
             timeout=10,
+        )
+
+    def action_delete_games(self) -> None:
+        if not self.catalog_loaded or self.catalog_analysis is None:
+            self.notify(
+                "El catálogo todavía no está cargado.",
+                severity="warning",
+            )
+            return
+
+        analysis = self.catalog_analysis
+
+        # No reescribir el CSV si existen filas que no fueron
+        # interpretadas correctamente por el parser.
+        if analysis.invalid_rows:
+            self.notify(
+                "Eliminación bloqueada: existen filas inválidas "
+                "en el catálogo. Corrige el CSV antes de continuar.",
+                severity="error",
+                timeout=8,
+            )
+            return
+
+        if not self.assets:
+            self.notify(
+                "No existen juegos disponibles para seleccionar.",
+                severity="information",
+            )
+            return
+
+        self.app.push_screen(
+            CatalogDeleteSelectionScreen(self.assets),
+            callback=self.handle_delete_selection,
+        )
+
+    def handle_delete_selection(
+        self,
+        selected_filenames: set[str] | None,
+    ) -> None:
+        if selected_filenames is None:
+            self.notify(
+                "Eliminación cancelada.",
+                severity="information",
+            )
+            return
+
+        analysis = self.catalog_analysis
+
+        if analysis is None:
+            self.notify(
+                "No se encuentra el análisis del catálogo.",
+                severity="error",
+            )
+            return
+
+        try:
+            service = DeleteGamesService(CatalogWriter())
+
+            plan = service.prepare(
+                csv_path=analysis.csv_path,
+                entries=analysis.entries,
+                assets=self.assets,
+                selected_filenames=selected_filenames,
+            )
+
+        except (OSError, ValueError) as error:
+            self.notify(
+                f"No se pudo preparar la eliminación: {error}",
+                severity="error",
+                timeout=10,
+            )
+            return
+
+        if not plan.removed_entries:
+            self.notify(
+                "No se encontraron registros para eliminar.",
+                severity="warning",
+            )
+            return
+
+        self.pending_deletion_plan = plan
+
+        self.app.push_screen(
+            CatalogDeleteConfirmScreen(plan),
+            callback=self.handle_delete_confirmation,
+        )
+
+    def handle_delete_confirmation(
+        self,
+        confirmed: bool | None,
+    ) -> None:
+        if not confirmed:
+            self.pending_deletion_plan = None
+
+            self.notify(
+                "Eliminación cancelada. No se modificó el catálogo.",
+                severity="information",
+            )
+            return
+
+        if self.pending_deletion_plan is None:
+            self.notify(
+                "No existe un plan de eliminación pendiente.",
+                severity="error",
+            )
+            return
+
+        self.run_worker(
+            self.execute_pending_deletion,
+            thread=True,
+            exclusive=True,
+        )
+
+    def execute_pending_deletion(self) -> None:
+        plan = self.pending_deletion_plan
+        analysis = self.catalog_analysis
+
+        if plan is None or analysis is None:
+            return
+
+        try:
+            result = DeleteGamesService(
+                CatalogWriter()
+            ).execute(
+                plan=plan,
+                csv_path=analysis.csv_path,
+                encoding=analysis.encoding,
+                delimiter=analysis.delimiter,
+            )
+
+            self.app.call_from_thread(
+                self.show_delete_success,
+                result,
+            )
+
+        except (OSError, ValueError, RuntimeError) as error:
+            self.app.call_from_thread(
+                self.show_delete_error,
+                str(error),
+            )
+
+    def show_delete_success(
+        self,
+        result: GameDeletionResult,
+    ) -> None:
+        self.pending_deletion_plan = None
+
+        message = (
+            "Juegos eliminados correctamente.\n"
+            f"Registros retirados del CSV: {result.removed_entries}\n"
+            f"Juegos eliminados: {result.deleted_games}\n"
+            f"Portadas eliminadas: {result.deleted_covers}\n"
+            f"Backup: {result.backup_path}"
+        )
+
+        if result.skipped_ambiguous_covers:
+            message += (
+                "\nPortadas ambiguas conservadas: "
+                f"{result.skipped_ambiguous_covers}"
+            )
+
+        if result.skipped_shared_covers:
+            message += (
+                "\nPortadas compartidas conservadas: "
+                f"{result.skipped_shared_covers}"
+            )
+
+        if result.quarantine_path is not None:
+            message += (
+                "\nADVERTENCIA: Los archivos quedaron en cuarentena "
+                "y no se eliminaron definitivamente.\n"
+                f"Revisa: {result.quarantine_path}"
+            )
+
+        self.notify(
+            message,
+            severity=(
+                "warning"
+                if result.quarantine_path is not None
+                else "information"
+            ),
+            timeout=15,
+        )
+
+        # Actualizar catálogo, juegos y portadas después de eliminar.
+        self.run_worker(
+            self.inspect_catalog,
+            thread=True,
+            exclusive=True,
+        )
+
+    def show_delete_error(self, message: str) -> None:
+        self.pending_deletion_plan = None
+
+        self.notify(
+            f"No se pudo completar la eliminación: {message}",
+            severity="error",
+            timeout=15,
         )
