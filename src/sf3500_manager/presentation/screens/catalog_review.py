@@ -1,4 +1,3 @@
-
 from typing import ClassVar
 
 from textual.app import ComposeResult
@@ -14,9 +13,7 @@ from sf3500_manager.domain.models.catalog_entry import CatalogEntry
 class CatalogReviewScreen(ModalScreen[dict[str, CatalogEntry] | None]):
     """Permite seleccionar una fila completa para cada grupo conflictivo."""
 
-    BINDINGS: ClassVar[
-        list[Binding | tuple[str, str] | tuple[str, str, str]]
-    ] = [
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         Binding("escape", "cancel", "Cancelar"),
         Binding("left", "previous_group", "Anterior"),
         Binding("right", "next_group", "Siguiente"),
@@ -82,9 +79,7 @@ class CatalogReviewScreen(ModalScreen[dict[str, CatalogEntry] | None]):
         super().__init__()
 
         if not groups:
-            raise ValueError(
-                "La pantalla requiere al menos un grupo conflictivo."
-            )
+            raise ValueError("La pantalla requiere al menos un grupo conflictivo.")
 
         self.groups = groups
         self.current_index = 0
@@ -168,9 +163,7 @@ class CatalogReviewScreen(ModalScreen[dict[str, CatalogEntry] | None]):
             "Archivo físico",
         )
 
-        selected = self.selected_entries.get(
-            self._key(group.filename)
-        )
+        selected = self.selected_entries.get(self._key(group.filename))
 
         selected_index = 0
 
@@ -200,17 +193,13 @@ class CatalogReviewScreen(ModalScreen[dict[str, CatalogEntry] | None]):
             f"Grupos resueltos: {resolved_groups} / {total_groups}"
         )
 
-        self.query_one("#previous", Button).disabled = (
-            self.current_index == 0
-        )
+        self.query_one("#previous", Button).disabled = self.current_index == 0
 
         self.query_one("#next", Button).disabled = (
             self.current_index >= total_groups - 1
         )
 
-        self.query_one("#finish", Button).disabled = (
-            resolved_groups != total_groups
-        )
+        self.query_one("#finish", Button).disabled = resolved_groups != total_groups
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = event.button.id
@@ -227,10 +216,7 @@ class CatalogReviewScreen(ModalScreen[dict[str, CatalogEntry] | None]):
         elif button_id == "choose":
             self._save_current_selection()
 
-        elif (
-            button_id == "finish"
-            and len(self.selected_entries) == len(self.groups)
-        ):
+        elif button_id == "finish" and len(self.selected_entries) == len(self.groups):
             self.dismiss(dict(self.selected_entries))
 
     def _save_current_selection(self) -> None:

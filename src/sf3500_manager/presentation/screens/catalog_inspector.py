@@ -1,5 +1,5 @@
-
 import csv
+import shutil
 from pathlib import Path
 from typing import ClassVar
 
@@ -8,9 +8,19 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
-from textual.widgets import DataTable, Footer, Header, Static
+from textual.widgets import (
+    DataTable,
+    Footer,
+    Header,
+    ProgressBar,
+    Static,
+)
 from textual_image.widget import Image as TerminalImage
 
+from sf3500_manager.application.models.game_import import (
+    GameImportItem,
+    ImportGamesResult,
+)
 from sf3500_manager.application.services.associate_game_assets import (
     AssociateGameAssetsService,
 )
@@ -23,12 +33,18 @@ from sf3500_manager.application.services.delete_games import (
     GameDeletionPlan,
     GameDeletionResult,
 )
+from sf3500_manager.application.services.import_games import (
+    ImportGamesService,
+)
 from sf3500_manager.domain.models.catalog_duplicate import (
     CatalogDeduplicationResult,
 )
 from sf3500_manager.domain.models.catalog_entry import CatalogAnalysis, CatalogEntry
 from sf3500_manager.domain.models.catalog_merge import CatalogMergeResult
 from sf3500_manager.domain.models.game_assets import GameAssets
+from sf3500_manager.infrastructure.csv.catalog_gateway import (
+    CsvCatalogGateway,
+)
 from sf3500_manager.infrastructure.csv.catalog_parser import CatalogParser
 from sf3500_manager.infrastructure.csv.catalog_writer import CatalogWriter
 from sf3500_manager.presentation.screens.catalog_delete_confirm import (
@@ -40,6 +56,7 @@ from sf3500_manager.presentation.screens.catalog_delete_selection import (
 from sf3500_manager.presentation.screens.catalog_duplicates import (
     CatalogDuplicatesScreen,
 )
+from sf3500_manager.presentation.screens.catalog_import import CatalogImportScreen
 from sf3500_manager.presentation.screens.catalog_merge_confirm import (
     CatalogMergeConfirmScreen,
 )
@@ -47,12 +64,22 @@ from sf3500_manager.presentation.screens.catalog_review import CatalogReviewScre
 
 
 class CatalogInspectorScreen(Screen):
-    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
-        ("escape", "go_back", "Volver"),
-        ("q", "quit", "Salir"),
-        ("d", "show_duplicates", "Duplicados"),
-        ("m", "merge_catalog", "Consolidar"),
-        ("x", "delete_games", "Eliminar juegos"),
+    BINDINGS: ClassVar[
+        list[Binding | tuple[str, str] | tuple[str, str, str]]
+    ] = [
+        Binding("escape", "go_back", "Volver"),
+        Binding("q", "quit", "Salir"),
+        Binding("r", "refresh_catalog", "Actualizar", show=True, priority=True),
+        Binding("d", "show_duplicates", "Duplicados"),
+        Binding("m", "merge_catalog", "Consolidar"),
+        Binding("x", "delete_games", "Eliminar juegos"),
+        Binding(
+            "i",
+            "import_games",
+            "Importar juegos",
+            show=True,
+            priority=True,
+        ),
     ]
 
     CSS = """
@@ -78,6 +105,32 @@ class CatalogInspectorScreen(Screen):
         color: #cbd5e1;
     }
 
+    /* Panel de transferencia */
+    #import-progress {
+        height: auto;
+        min-height: 6;
+        border: round #62d6ff;
+        padding: 1;
+        margin-bottom: 1;
+    }
+
+    #import-progress-title {
+        height: 1;
+        color: #62d6ff;
+        text-style: bold;
+    }
+
+    #import-status {
+        height: 2;
+        color: #cbd5e1;
+    }
+
+    #import-progress-bar {
+        width: 1fr;
+        margin-top: 1;
+    }
+
+    /* Catálogo */
     #catalog-layout {
         height: 1fr;
     }
@@ -107,6 +160,7 @@ class CatalogInspectorScreen(Screen):
         text-style: bold;
     }
 
+    /* Portadas */
     #cover-preview {
         width: 1fr;
         height: 20;
@@ -122,6 +176,7 @@ class CatalogInspectorScreen(Screen):
         border: round #344258;
     }
 
+    /* Información del juego */
     #game-details {
         height: 1fr;
         padding: 1 0;
@@ -129,6 +184,7 @@ class CatalogInspectorScreen(Screen):
         overflow-y: auto;
     }
 
+    /* Barra inferior */
     #status {
         height: 3;
         color: #94a3b8;
@@ -149,6 +205,8 @@ class CatalogInspectorScreen(Screen):
 
         self.pending_deletion_plan: GameDeletionPlan | None = None
 
+        self.is_importing = False
+
     def compose(self) -> ComposeResult:
         yield Header()
 
@@ -162,6 +220,26 @@ class CatalogInspectorScreen(Screen):
                 "Analizando catálogo y asociando archivos...",
                 id="summary",
             )
+
+            # Panel de transferencia
+            with Vertical(id="import-progress"):
+                yield Static(
+                    "TRANSFERENCIA DE JUEGOS",
+                    id="import-progress-title",
+                )
+
+                yield Static(
+                    "Preparando transferencia...",
+                    id="import-status",
+                    markup=False,
+                )
+
+                yield ProgressBar(
+                    total=100,
+                    show_percentage=True,
+                    show_eta=False,
+                    id="import-progress-bar",
+                )
 
             with Horizontal(id="catalog-layout"):
                 with Vertical(id="catalog-panel"):
@@ -193,8 +271,8 @@ class CatalogInspectorScreen(Screen):
                     )
 
             yield Static(
-                "↑ ↓ Navegar | D Duplicados | M Consolidar | "
-                "X Eliminar juegos | ESC Volver",
+                "↑ ↓ Navegar | R Actualizar | D Duplicados | "
+                "M Consolidar | I Importar | X Eliminar juegos | ESC Volver",
                 id="status",
             )
 
@@ -202,6 +280,13 @@ class CatalogInspectorScreen(Screen):
 
     def on_mount(self) -> None:
         self.query_one("#cover-preview", TerminalImage).styles.display = "none"
+
+        self.query_one("#import-progress").display = False
+
+        self.query_one("#import-progress-bar", ProgressBar).update(
+            total=100,
+            progress=0,
+        )
 
         self.run_worker(
             self.inspect_catalog,
@@ -222,9 +307,7 @@ class CatalogInspectorScreen(Screen):
                 result.entries,
             )
 
-            deduplication = CatalogDeduplicationService().execute(
-                result.entries
-            )
+            deduplication = CatalogDeduplicationService().execute(result.entries)
 
             self.app.call_from_thread(
                 self.show_catalog,
@@ -269,9 +352,7 @@ class CatalogInspectorScreen(Screen):
             else:
                 cover_status = "No encontrada"
 
-            game_status = (
-                "Encontrado" if asset.has_game_file else "No encontrado"
-            )
+            game_status = "Encontrado" if asset.has_game_file else "No encontrado"
 
             table.add_row(
                 asset.entry.filename,
@@ -300,9 +381,7 @@ class CatalogInspectorScreen(Screen):
         issues: list[str] = []
 
         if result.duplicate_filenames:
-            issues.append(
-                f"Duplicados: {', '.join(result.duplicate_filenames[:5])}"
-            )
+            issues.append(f"Duplicados: {', '.join(result.duplicate_filenames[:5])}")
 
         if result.missing_files:
             issues.append(
@@ -321,11 +400,7 @@ class CatalogInspectorScreen(Screen):
                 "grupos duplicados"
             )
 
-        status = (
-            " | ".join(issues)
-            if issues
-            else "Catálogo sin anomalías detectadas."
-        )
+        status = " | ".join(issues) if issues else "Catálogo sin anomalías detectadas."
 
         self.query_one("#status", Static).update(status)
 
@@ -389,8 +464,7 @@ class CatalogInspectorScreen(Screen):
 
             if asset.ambiguous_cover:
                 placeholder.update(
-                    "Se encontraron varias portadas.\n"
-                    "La asociación requiere revisión."
+                    "Se encontraron varias portadas.\nLa asociación requiere revisión."
                 )
             else:
                 placeholder.update("No se encontró una portada.")
@@ -405,14 +479,12 @@ class CatalogInspectorScreen(Screen):
                 game_size_text = "No disponible"
 
             game_information = (
-                f"ENCONTRADO\nRuta: {game_path}\n"
-                f"Tamaño: {game_size_text}"
+                f"ENCONTRADO\nRuta: {game_path}\nTamaño: {game_size_text}"
             )
 
         else:
             game_information = (
-                "NO ENCONTRADO\n"
-                "No se localizó el archivo físico registrado."
+                "NO ENCONTRADO\nNo se localizó el archivo físico registrado."
             )
 
         if asset.has_cover:
@@ -425,9 +497,7 @@ class CatalogInspectorScreen(Screen):
         else:
             cover_information = "Sin portada asociada."
 
-        localized_title = (
-            entry.localized_title or "No disponible"
-        )
+        localized_title = entry.localized_title or "No disponible"
 
         details.update(
             f"NOMBRE:\n{entry.title}\n\n"
@@ -480,9 +550,7 @@ class CatalogInspectorScreen(Screen):
             "El catálogo no contiene registros válidos."
         )
 
-        self.query_one("#cover-placeholder", Static).update(
-            "Sin juegos para mostrar."
-        )
+        self.query_one("#cover-placeholder", Static).update("Sin juegos para mostrar.")
 
     def show_error(self, message: str) -> None:
         self.catalog_loaded = False
@@ -495,9 +563,7 @@ class CatalogInspectorScreen(Screen):
             "Revisa el archivo CSV, sus permisos y la estructura."
         )
 
-        self.query_one("#game-details", Static).update(
-            "No hay información disponible."
-        )
+        self.query_one("#game-details", Static).update("No hay información disponible.")
 
     # ---------------------------------------------------------
     # UTILIDADES
@@ -518,6 +584,39 @@ class CatalogInspectorScreen(Screen):
 
     def action_go_back(self) -> None:
         self.app.pop_screen()
+
+    def action_refresh_catalog(self) -> None:
+        """Actualiza el análisis del catálogo manualmente."""
+
+        if self.is_importing:
+            self.notify(
+                "Espera a que termine la importación.",
+                severity="warning",
+            )
+            return
+
+        self.catalog_loaded = False
+
+        self.query_one("#summary", Static).update(
+            "Actualizando catálogo y asociando archivos..."
+        )
+
+        self.query_one("#status", Static).update(
+            "Analizando registros y buscando archivos..."
+        )
+
+        self.notify(
+            "Actualizando catálogo...",
+            severity="information",
+        )
+
+        self.run_worker(
+            self.inspect_catalog,
+            name="refresh-catalog",
+            group="catalog-refresh",
+            exclusive=True,
+            thread=True,
+        )
 
     # ---------------------------------------------------------
     # CONSOLIDACIÓN DEL CATÁLOGO
@@ -543,9 +642,7 @@ class CatalogInspectorScreen(Screen):
             return
 
         try:
-            merge_result = CatalogMergeService().execute(
-                analysis.entries
-            )
+            merge_result = CatalogMergeService().execute(analysis.entries)
         except (ValueError, OSError) as error:
             self.notify(
                 f"No se pudo preparar la consolidación: {error}",
@@ -562,9 +659,7 @@ class CatalogInspectorScreen(Screen):
             )
 
             self.app.push_screen(
-                CatalogReviewScreen(
-                    merge_result.pending_review_groups
-                ),
+                CatalogReviewScreen(merge_result.pending_review_groups),
                 callback=self.handle_catalog_review,
             )
             return
@@ -606,8 +701,7 @@ class CatalogInspectorScreen(Screen):
 
         if merge_result.pending_review_count:
             self.notify(
-                "Todavía existen grupos sin resolver. "
-                "No se modificó el CSV.",
+                "Todavía existen grupos sin resolver. No se modificó el CSV.",
                 severity="warning",
             )
             return
@@ -828,9 +922,7 @@ class CatalogInspectorScreen(Screen):
             return
 
         try:
-            result = DeleteGamesService(
-                CatalogWriter()
-            ).execute(
+            result = DeleteGamesService(CatalogWriter()).execute(
                 plan=plan,
                 csv_path=analysis.csv_path,
                 encoding=analysis.encoding,
@@ -864,14 +956,12 @@ class CatalogInspectorScreen(Screen):
 
         if result.skipped_ambiguous_covers:
             message += (
-                "\nPortadas ambiguas conservadas: "
-                f"{result.skipped_ambiguous_covers}"
+                f"\nPortadas ambiguas conservadas: {result.skipped_ambiguous_covers}"
             )
 
         if result.skipped_shared_covers:
             message += (
-                "\nPortadas compartidas conservadas: "
-                f"{result.skipped_shared_covers}"
+                f"\nPortadas compartidas conservadas: {result.skipped_shared_covers}"
             )
 
         if result.quarantine_path is not None:
@@ -884,9 +974,7 @@ class CatalogInspectorScreen(Screen):
         self.notify(
             message,
             severity=(
-                "warning"
-                if result.quarantine_path is not None
-                else "information"
+                "warning" if result.quarantine_path is not None else "information"
             ),
             timeout=15,
         )
@@ -905,4 +993,241 @@ class CatalogInspectorScreen(Screen):
             f"No se pudo completar la eliminación: {message}",
             severity="error",
             timeout=15,
+        )
+
+    # ---------------------------------------------------------
+    # IMPORTACIÓN DE JUEGOS
+    # ---------------------------------------------------------
+
+    def action_import_games(self) -> None:
+        self.notify(
+            "Tecla I detectada correctamente.",
+            severity="information",
+        )
+
+        if not self.catalog_loaded or self.catalog_analysis is None:
+            self.notify(
+                "El catálogo todavía no está cargado.",
+                severity="warning",
+            )
+            return
+
+        if self.catalog_analysis.invalid_rows:
+            self.notify(
+                "Importación bloqueada: existen filas inválidas.",
+                severity="error",
+            )
+            return
+
+        self.app.push_screen(
+            CatalogImportScreen(),
+            callback=self.handle_import_selection,
+        )
+
+    def handle_import_selection(
+        self,
+        items: tuple[object, ...] | None,
+    ) -> None:
+        """Recibe los juegos seleccionados para importar."""
+
+        if items is None:
+            self.notify(
+                "Importación cancelada.",
+                severity="information",
+            )
+            return
+
+        if not items:
+            self.notify(
+                "No se seleccionaron juegos.",
+                severity="warning",
+            )
+            return
+
+        if self.is_importing:
+            self.notify(
+                "Ya existe una importación en curso.",
+                severity="warning",
+            )
+            return
+
+        if not all(isinstance(item, GameImportItem) for item in items):
+            self.notify(
+                "La selección contiene elementos no válidos.",
+                severity="error",
+            )
+            return
+
+        import_items = tuple(
+            item for item in items if isinstance(item, GameImportItem)
+        )
+
+        self.is_importing = True
+
+        try:
+            # Reiniciar y mostrar el indicador de transferencia.
+            progress_bar = self.query_one(
+                "#import-progress-bar",
+                ProgressBar,
+            )
+            progress_bar.update(total=100, progress=0)
+
+            self.query_one("#import-progress").display = True
+
+            self.query_one(
+                "#import-status",
+                Static,
+            ).update(
+                f"Preparando transferencia de {len(import_items)} juego(s)...\n"
+                "No desconectes la tarjeta SD."
+            )
+
+            self.notify(
+                "Iniciando importación de juegos...",
+                severity="information",
+            )
+
+            self.run_worker(
+                lambda: self._execute_import(import_items),
+                name="import-games",
+                group="catalog-import",
+                exclusive=True,
+                thread=True,
+            )
+
+        except (RuntimeError, LookupError) as error:
+            self.is_importing = False
+
+            self.query_one("#import-progress").display = False
+
+            self.notify(
+                f"No se pudo iniciar la importación: {error}",
+                severity="error",
+            )
+
+
+    def _execute_import(
+        self,
+        items: tuple[GameImportItem, ...],
+    ) -> None:
+        """Ejecuta la importación en un hilo secundario."""
+
+        try:
+            service = ImportGamesService(
+                catalog_gateway=CsvCatalogGateway(),
+            )
+
+            result = service.execute(
+                csv_path=self.csv_path,
+                items=items,
+                progress_callback=lambda completed, total, filename: (
+                    self.app.call_from_thread(
+                        self._update_import_progress,
+                        completed,
+                        total,
+                        filename,
+                    )
+                ),
+            )
+
+            self.app.call_from_thread(
+                self._show_import_success,
+                result,
+            )
+
+        except (
+            OSError,
+            ValueError,
+            RuntimeError,
+            csv.Error,
+            shutil.Error,
+        ) as error:
+            self.app.call_from_thread(
+                self._show_import_error,
+                str(error),
+            )
+
+    def _update_import_progress(
+        self,
+        completed: int,
+        total: int,
+        filename: str,
+    ) -> None:
+        """Actualiza la barra con el progreso real de transferencia."""
+
+        total = max(total, 1)
+        completed = min(completed, total)
+
+        progress_bar = self.query_one(
+            "#import-progress-bar",
+            ProgressBar,
+        )
+
+        progress_bar.update(
+            total=total,
+            progress=completed,
+        )
+
+        percentage = (completed / total) * 100
+
+        self.query_one("#import-status", Static).update(
+            f"{filename}\n"
+            f"{self.format_bytes(completed)} / "
+            f"{self.format_bytes(total)} ({percentage:.1f} %)"
+        )
+
+    def _show_import_success(
+        self,
+        result: ImportGamesResult,
+    ) -> None:
+        """Muestra el resultado de una importación exitosa."""
+
+        self.is_importing = False
+
+        progress_panel = self.query_one("#import-progress")
+        progress_panel.display = False
+
+        self.query_one(
+            "#import-progress-bar",
+            ProgressBar,
+        ).update(total=100, progress=0)
+
+        self.notify(
+            (
+                "Importación completada correctamente.\n"
+                f"Juegos importados: {len(result.imported_entries)}\n"
+                f"ROMs copiadas: {len(result.imported_roms)}\n"
+                f"Portadas copiadas: {len(result.imported_covers)}\n"
+                f"Respaldo del catálogo: {result.backup_path.name}"
+            ),
+            severity="information",
+            timeout=10,
+        )
+
+        self.run_worker(
+            self.inspect_catalog,
+            name="refresh-catalog-after-import",
+            group="catalog-refresh",
+            exclusive=True,
+            thread=True,
+        )
+
+
+    def _show_import_error(self, message: str) -> None:
+        """Muestra los errores producidos durante la importación."""
+
+        self.is_importing = False
+
+        progress_panel = self.query_one("#import-progress")
+        progress_panel.display = False
+
+        self.query_one(
+            "#import-progress-bar",
+            ProgressBar,
+        ).update(total=100, progress=0)
+
+        self.notify(
+            f"No se pudo importar los juegos: {message}",
+            severity="error",
+            timeout=12,
         )

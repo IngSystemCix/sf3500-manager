@@ -1,4 +1,3 @@
-
 from typing import ClassVar
 
 from textual.app import ComposeResult

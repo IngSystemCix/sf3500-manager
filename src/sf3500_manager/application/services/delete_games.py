@@ -1,4 +1,3 @@
-
 import os
 import shutil
 from collections.abc import Sequence
@@ -18,8 +17,7 @@ class CatalogWriterProtocol(Protocol):
         entries: Sequence[CatalogEntry],
         encoding: str,
         delimiter: str,
-    ) -> Path:
-        ...
+    ) -> Path: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,14 +70,10 @@ class DeleteGamesService:
         root = csv_file.parent.resolve(strict=True)
 
         selected_keys = {
-            self._normalize_filename(filename)
-            for filename in selected_filenames
+            self._normalize_filename(filename) for filename in selected_filenames
         }
 
-        entries_by_key = {
-            self._normalize_filename(entry.filename)
-            for entry in entries
-        }
+        entries_by_key = {self._normalize_filename(entry.filename) for entry in entries}
 
         unknown_keys = selected_keys - entries_by_key
 
@@ -123,9 +117,7 @@ class DeleteGamesService:
                 references.append(asset.cover_path)
 
             for reference in references:
-                unselected_cover_references.add(
-                    self._normalize_path(reference)
-                )
+                unselected_cover_references.add(self._normalize_path(reference))
 
         skipped_ambiguous = 0
         skipped_shared = 0
@@ -194,18 +186,12 @@ class DeleteGamesService:
         moved_files: list[tuple[Path, Path]] = []
 
         try:
-            files_to_move = [
-                (path, "games")
-                for path in plan.game_files
-            ] + [
-                (path, "images")
-                for path in plan.cover_files
+            files_to_move = [(path, "games") for path in plan.game_files] + [
+                (path, "images") for path in plan.cover_files
             ]
 
             if files_to_move:
-                quarantine = root / (
-                    f".sf3500-manager-quarantine-{uuid4().hex}"
-                )
+                quarantine = root / (f".sf3500-manager-quarantine-{uuid4().hex}")
                 quarantine.mkdir(mode=0o700)
 
                 for source, category in files_to_move:
@@ -241,18 +227,14 @@ class DeleteGamesService:
                     if staged_path.exists():
                         os.replace(staged_path, original_path)
                 except OSError as restore_error:
-                    restoration_errors.append(
-                        f"{original_path}: {restore_error}"
-                    )
+                    restoration_errors.append(f"{original_path}: {restore_error}")
 
             if quarantine is not None and not restoration_errors:
                 shutil.rmtree(quarantine, ignore_errors=True)
 
             if restoration_errors:
                 quarantine_info = (
-                    f" Cuarentena: {quarantine}"
-                    if quarantine is not None
-                    else ""
+                    f" Cuarentena: {quarantine}" if quarantine is not None else ""
                 )
 
                 raise RuntimeError(
@@ -298,9 +280,7 @@ class DeleteGamesService:
         candidate = Path(path)
 
         if candidate.is_symlink():
-            raise ValueError(
-                f"No se permite eliminar un enlace simbólico: {candidate}"
-            )
+            raise ValueError(f"No se permite eliminar un enlace simbólico: {candidate}")
 
         resolved = candidate.resolve(strict=True)
 

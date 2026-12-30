@@ -33,8 +33,7 @@ class CatalogMergeService:
         }
 
         groups_by_filename = {
-            self._normalize_filename(group.filename): group
-            for group in analysis.groups
+            self._normalize_filename(group.filename): group for group in analysis.groups
         }
 
         # Rechazar decisiones obsoletas o que no correspondan a un grupo.

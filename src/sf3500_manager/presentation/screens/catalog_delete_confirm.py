@@ -1,4 +1,3 @@
-
 from typing import ClassVar
 
 from textual.app import ComposeResult
@@ -13,9 +12,7 @@ from sf3500_manager.application.services.delete_games import GameDeletionPlan
 class CatalogDeleteConfirmScreen(ModalScreen[bool]):
     """Solicita confirmación antes de eliminar juegos."""
 
-    BINDINGS: ClassVar[
-        list[Binding | tuple[str, str] | tuple[str, str, str]]
-    ] = [
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         Binding("escape", "cancel", "Cancelar"),
     ]
 

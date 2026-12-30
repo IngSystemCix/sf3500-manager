@@ -1,4 +1,3 @@
-
 import csv
 import os
 import shutil
@@ -23,19 +22,13 @@ class CatalogWriter:
         target = Path(csv_path)
 
         if not target.is_file():
-            raise FileNotFoundError(
-                f"No existe el catálogo: {target}"
-            )
+            raise FileNotFoundError(f"No existe el catálogo: {target}")
 
         if target.is_symlink():
-            raise ValueError(
-                "No se permite sobrescribir un catálogo simbólico."
-            )
+            raise ValueError("No se permite sobrescribir un catálogo simbólico.")
 
         if len(delimiter) != 1:
-            raise ValueError(
-                "El delimitador debe ser un único carácter."
-            )
+            raise ValueError("El delimitador debe ser un único carácter.")
 
         records = [
             [
@@ -47,24 +40,17 @@ class CatalogWriter:
         ]
 
         if any(
-            len(record) != 3
-            or any(not isinstance(value, str) for value in record)
+            len(record) != 3 or any(not isinstance(value, str) for value in record)
             for record in records
         ):
-            raise ValueError(
-                "Todos los registros deben contener 3 campos de texto."
-            )
+            raise ValueError("Todos los registros deben contener 3 campos de texto.")
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-        backup = target.with_name(
-            f"{target.stem}.backup_{timestamp}{target.suffix}"
-        )
+        backup = target.with_name(f"{target.stem}.backup_{timestamp}{target.suffix}")
 
         if backup.exists():
-            raise FileExistsError(
-                f"El backup ya existe: {backup}"
-            )
+            raise FileExistsError(f"El backup ya existe: {backup}")
 
         temp_path: Path | None = None
 

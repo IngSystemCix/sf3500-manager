@@ -1,4 +1,3 @@
-
 from typing import ClassVar
 
 from textual.app import ComposeResult
@@ -13,9 +12,7 @@ from sf3500_manager.domain.models.game_assets import GameAssets
 class CatalogDeleteSelectionScreen(ModalScreen[set[str] | None]):
     """Permite seleccionar múltiples juegos para eliminarlos."""
 
-    BINDINGS: ClassVar[
-        list[Binding | tuple[str, str] | tuple[str, str, str]]
-    ] = [
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         Binding("escape", "cancel", "Cancelar"),
         Binding("space", "toggle_current", "Seleccionar"),
     ]
@@ -169,8 +166,7 @@ class CatalogDeleteSelectionScreen(ModalScreen[set[str] | None]):
 
         if button_id == "all":
             self.selected_filenames = {
-                self._key(asset.entry.filename)
-                for asset in self.assets
+                self._key(asset.entry.filename) for asset in self.assets
             }
             self._render_table()
 
