@@ -36,6 +36,9 @@ from sf3500_manager.application.services.delete_games import (
 from sf3500_manager.application.services.import_games import (
     ImportGamesService,
 )
+from sf3500_manager.application.services.update_game_cover import (
+    UpdateGameCoverService,
+)
 from sf3500_manager.domain.models.catalog_duplicate import (
     CatalogDeduplicationResult,
 )
@@ -47,6 +50,9 @@ from sf3500_manager.infrastructure.csv.catalog_gateway import (
 )
 from sf3500_manager.infrastructure.csv.catalog_parser import CatalogParser
 from sf3500_manager.infrastructure.csv.catalog_writer import CatalogWriter
+from sf3500_manager.infrastructure.images.png_converter import (
+    PngCoverConverter,
+)
 from sf3500_manager.presentation.screens.catalog_delete_confirm import (
     CatalogDeleteConfirmScreen,
 )
@@ -60,19 +66,25 @@ from sf3500_manager.presentation.screens.catalog_import import CatalogImportScre
 from sf3500_manager.presentation.screens.catalog_merge_confirm import (
     CatalogMergeConfirmScreen,
 )
+from sf3500_manager.presentation.screens.catalog_rename_title import (
+    CatalogRenameTitleScreen,
+)
 from sf3500_manager.presentation.screens.catalog_review import CatalogReviewScreen
+from sf3500_manager.presentation.screens.image_picker import (
+    ImagePickerScreen,
+)
 
 
 class CatalogInspectorScreen(Screen):
-    BINDINGS: ClassVar[
-        list[Binding | tuple[str, str] | tuple[str, str, str]]
-    ] = [
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         Binding("escape", "go_back", "Volver"),
         Binding("q", "quit", "Salir"),
         Binding("r", "refresh_catalog", "Actualizar", show=True, priority=True),
         Binding("d", "show_duplicates", "Duplicados"),
         Binding("m", "merge_catalog", "Consolidar"),
         Binding("x", "delete_games", "Eliminar juegos"),
+        Binding("n", "rename_game_title", "Renombrar título"),
+        Binding("a", "update_game_cover", "Cambiar portada"),
         Binding(
             "i",
             "import_games",
@@ -271,8 +283,9 @@ class CatalogInspectorScreen(Screen):
                     )
 
             yield Static(
-                "↑ ↓ Navegar | R Actualizar | D Duplicados | "
-                "M Consolidar | I Importar | X Eliminar juegos | ESC Volver",
+                "↑ ↓ Navegar | A Cambiar portada | N Renombrar título | "
+                "D Duplicados | M Consolidar | I Importar | "
+                "X Eliminar juegos | ESC Volver",
                 id="status",
             )
 
@@ -338,10 +351,10 @@ class CatalogInspectorScreen(Screen):
         table.clear(columns=True)
 
         table.add_columns(
-            "ARCHIVO CSV",
-            "NOMBRE",
-            "JUEGO",
-            "PORTADA",
+            ("ARCHIVO CSV", "filename"),
+            ("NOMBRE", "title"),
+            ("JUEGO", "game"),
+            ("PORTADA", "cover"),
         )
 
         for index, asset in enumerate(assets):
@@ -1058,9 +1071,7 @@ class CatalogInspectorScreen(Screen):
             )
             return
 
-        import_items = tuple(
-            item for item in items if isinstance(item, GameImportItem)
-        )
+        import_items = tuple(item for item in items if isinstance(item, GameImportItem))
 
         self.is_importing = True
 
@@ -1104,7 +1115,6 @@ class CatalogInspectorScreen(Screen):
                 f"No se pudo iniciar la importación: {error}",
                 severity="error",
             )
-
 
     def _execute_import(
         self,
@@ -1212,7 +1222,6 @@ class CatalogInspectorScreen(Screen):
             thread=True,
         )
 
-
     def _show_import_error(self, message: str) -> None:
         """Muestra los errores producidos durante la importación."""
 
@@ -1230,4 +1239,338 @@ class CatalogInspectorScreen(Screen):
             f"No se pudo importar los juegos: {message}",
             severity="error",
             timeout=12,
+        )
+
+    # ---------------------------------------------------------
+    # RENOMBRAR TÍTULO
+    # ---------------------------------------------------------
+
+    def action_rename_game_title(self) -> None:
+        """Abre el diálogo para renombrar el juego seleccionado."""
+
+        if self.is_importing:
+            self.notify(
+                "Espera a que termine la importación.",
+                severity="warning",
+            )
+            return
+
+        if not self.catalog_loaded or self.catalog_analysis is None:
+            self.notify(
+                "El catálogo todavía no está cargado.",
+                severity="warning",
+            )
+            return
+
+        analysis = self.catalog_analysis
+
+        if analysis.invalid_rows:
+            self.notify(
+                "Renombrado bloqueado: existen filas inválidas "
+                "en el catálogo. Corrige el CSV antes de continuar.",
+                severity="error",
+                timeout=8,
+            )
+            return
+
+        table = self.query_one("#catalog-table", DataTable)
+
+        if table.row_count == 0:
+            self.notify(
+                "No hay juegos disponibles para renombrar.",
+                severity="information",
+            )
+            return
+
+        entry_index = table.cursor_row
+
+        if not 0 <= entry_index < len(analysis.entries):
+            self.notify(
+                "Selecciona un juego válido.",
+                severity="warning",
+            )
+            return
+
+        selected_entry = analysis.entries[entry_index]
+
+        self.app.push_screen(
+            CatalogRenameTitleScreen(selected_entry.title),
+            callback=lambda new_title: self.handle_rename_title(
+                entry_index,
+                new_title,
+            ),
+        )
+
+    def handle_rename_title(
+        self,
+        entry_index: int,
+        new_title: str | None,
+    ) -> None:
+        """Recibe el título nuevo y ejecuta el guardado."""
+
+        if new_title is None:
+            self.notify(
+                "Renombrado cancelado. No se modificó el catálogo.",
+                severity="information",
+            )
+            return
+
+        if self.is_importing:
+            self.notify(
+                "No se puede renombrar durante una importación.",
+                severity="warning",
+            )
+            return
+
+        if self.catalog_analysis is None:
+            self.notify(
+                "No se encuentra el análisis del catálogo.",
+                severity="error",
+            )
+            return
+
+        self.run_worker(
+            lambda: self._execute_rename_title(
+                entry_index,
+                new_title,
+            ),
+            name="rename-game-title",
+            group="catalog-rename",
+            exclusive=True,
+            thread=True,
+        )
+
+    def _execute_rename_title(
+        self,
+        entry_index: int,
+        new_title: str,
+    ) -> None:
+        """Guarda el título actualizado en un hilo secundario."""
+
+        analysis = self.catalog_analysis
+
+        if analysis is None:
+            self.app.call_from_thread(
+                self._show_rename_title_error,
+                "No se encuentra el análisis del catálogo.",
+            )
+            return
+
+        try:
+            from sf3500_manager.application.services.rename_game_title import (
+                RenameGameTitleService,
+            )
+
+            backup_path = RenameGameTitleService(
+                CatalogWriter(),
+            ).execute(
+                csv_path=Path(analysis.csv_path),
+                entries=analysis.entries,
+                entry_index=entry_index,
+                new_title=new_title,
+                encoding=analysis.encoding,
+                delimiter=analysis.delimiter,
+            )
+
+            self.app.call_from_thread(
+                self._show_rename_title_success,
+                new_title,
+                backup_path,
+            )
+
+        except (OSError, ValueError, RuntimeError, csv.Error) as error:
+            self.app.call_from_thread(
+                self._show_rename_title_error,
+                str(error),
+            )
+
+    def _show_rename_title_success(
+        self,
+        new_title: str,
+        backup_path: Path,
+    ) -> None:
+        """Muestra el resultado y actualiza el catálogo."""
+
+        self.notify(
+            (
+                "Título actualizado correctamente.\n"
+                f"Nuevo título: {new_title}\n"
+                f"Backup: {backup_path.name}"
+            ),
+            severity="information",
+            timeout=10,
+        )
+
+        self.run_worker(
+            self.inspect_catalog,
+            name="refresh-catalog-after-rename",
+            group="catalog-refresh",
+            exclusive=True,
+            thread=True,
+        )
+
+    def _show_rename_title_error(self, message: str) -> None:
+        """Muestra un error de renombrado."""
+
+        self.notify(
+            f"No se pudo renombrar el título: {message}",
+            severity="error",
+            timeout=10,
+        )
+
+    def action_update_game_cover(self) -> None:
+        """Abre el selector para agregar o cambiar una portada."""
+
+        if self.is_importing:
+            self.notify(
+                "Espera a que termine la importación.",
+                severity="warning",
+            )
+            return
+
+        if not self.catalog_loaded or not self.assets:
+            self.notify(
+                "El catálogo todavía no está disponible.",
+                severity="warning",
+            )
+            return
+
+        table = self.query_one("#catalog-table", DataTable)
+        index = table.cursor_row
+
+        if not 0 <= index < len(self.assets):
+            self.notify(
+                "Selecciona un juego válido.",
+                severity="warning",
+            )
+            return
+
+        selected_asset = self.assets[index]
+
+        if selected_asset.ambiguous_cover:
+            self.notify(
+                "Este juego tiene varias portadas candidatas. "
+                "Resuelve la ambigüedad antes de reemplazar una portada.",
+                severity="warning",
+                timeout=8,
+            )
+            return
+
+        self.app.push_screen(
+            ImagePickerScreen(initial_directory=Path.home()),
+            callback=lambda selected_image: self.handle_cover_selection(
+                index,
+                selected_image,
+            ),
+        )
+
+    def handle_cover_selection(
+        self,
+        asset_index: int,
+        selected_image: Path | None,
+    ) -> None:
+        """Recibe la imagen seleccionada y ejecuta la actualización."""
+
+        if selected_image is None:
+            self.notify(
+                "Cambio de portada cancelado.",
+                severity="information",
+            )
+            return
+
+        if self.is_importing:
+            self.notify(
+                "No se puede cambiar una portada durante la importación.",
+                severity="warning",
+            )
+            return
+
+        if not 0 <= asset_index < len(self.assets):
+            self.notify(
+                "La selección del juego ya no es válida.",
+                severity="error",
+            )
+            return
+
+        selected_asset = self.assets[asset_index]
+
+        self.run_worker(
+            lambda: self._execute_cover_update(
+                asset_index,
+                selected_asset,
+                selected_image,
+            ),
+            name="update-game-cover",
+            group="cover-update",
+            exclusive=True,
+            thread=True,
+        )
+
+    def _execute_cover_update(
+        self,
+        asset_index: int,
+        asset: GameAssets,
+        selected_image: Path,
+    ) -> None:
+        """Actualiza la portada en un hilo secundario."""
+
+        try:
+            service = UpdateGameCoverService(
+                converter=PngCoverConverter(),
+            )
+
+            updated_asset = service.execute(
+                system_directory=self.csv_path.parent,
+                asset=asset,
+                source_image=selected_image,
+            )
+
+            self.app.call_from_thread(
+                self._show_cover_update_success,
+                asset_index,
+                updated_asset,
+            )
+
+        except (OSError, ValueError, RuntimeError) as error:
+            self.app.call_from_thread(
+                self._show_cover_update_error,
+                str(error),
+            )
+
+    def _show_cover_update_success(
+        self,
+        asset_index: int,
+        updated_asset: GameAssets,
+    ) -> None:
+        """Actualiza la interfaz después de guardar la portada."""
+
+        if not 0 <= asset_index < len(self.assets):
+            return
+
+        self.assets[asset_index] = updated_asset
+
+        table = self.query_one("#catalog-table", DataTable)
+
+        table.update_cell(
+            str(asset_index),
+            "cover",
+            "Encontrada",
+        )
+
+        self.show_game_details(updated_asset)
+
+        self.notify(
+            f"Portada actualizada correctamente: "
+            f"{Path(updated_asset.cover_path or '').name}",
+            severity="information",
+            timeout=8,
+        )
+
+    def _show_cover_update_error(self, message: str) -> None:
+        """Muestra errores durante la actualización de la portada."""
+
+        self.notify(
+            f"No se pudo actualizar la portada: {message}",
+            severity="error",
+            timeout=10,
         )

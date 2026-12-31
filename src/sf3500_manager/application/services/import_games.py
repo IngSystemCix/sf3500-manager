@@ -14,6 +14,9 @@ from sf3500_manager.domain.models.system_format import SYSTEM_FORMATS
 from sf3500_manager.domain.services.game_format_validator import (
     GameFormatValidator,
 )
+from sf3500_manager.infrastructure.images.png_converter import (
+    PngCoverConverter,
+)
 
 IMAGE_EXTENSIONS = frozenset(
     {
@@ -35,6 +38,7 @@ PROTECTED_DIRECTORIES = frozenset(
 
 ProgressCallback = Callable[[int, int, str], None]
 
+
 class ImportGamesService:
     """Coordina la importación segura de juegos a un sistema."""
 
@@ -52,7 +56,7 @@ class ImportGamesService:
         items: Sequence[GameImportItem],
         progress_callback: ProgressCallback | None = None,
     ) -> ImportGamesResult:
-        """Importa juegos de forma segura e informa el progreso de transferencia."""
+        """Importa juegos y convierte sus portadas a PNG."""
 
         target_csv = Path(csv_path)
 
@@ -67,7 +71,6 @@ class ImportGamesService:
         if system_code not in SYSTEM_FORMATS:
             raise ValueError(f"No se reconoce el sistema de destino: {system_code}")
 
-        # Leer el catálogo original.
         analysis = self._catalog_gateway.read(target_csv)
 
         if analysis.invalid_rows:
@@ -76,13 +79,11 @@ class ImportGamesService:
                 f"filas inválidas: {analysis.invalid_rows}"
             )
 
-        # Validar los datos y los archivos seleccionados.
         normalized_items = self._validate_items(
             system_code,
             items,
         )
 
-        # Detectar colisiones antes de copiar cualquier archivo.
         self._validate_rom_collisions(
             system_directory,
             analysis.entries,
@@ -97,28 +98,6 @@ class ImportGamesService:
             normalized_items,
         )
 
-        # Calcular el tamaño total de las transferencias.
-        # Cada archivo se copia dos veces: origen -> staging -> destino.
-        total_bytes = sum(
-            item.source_path.stat().st_size
-            + (
-                item.cover_path.stat().st_size
-                if item.cover_path is not None
-                else 0
-            )
-            for item in normalized_items
-        ) * 2
-
-        total_bytes = max(total_bytes, 1)
-        completed_bytes = 0
-
-        if progress_callback is not None:
-            progress_callback(
-                completed_bytes,
-                total_bytes,
-                "Preparando importación...",
-            )
-
         # Crear staging dentro del sistema de destino.
         staging_directory = Path(
             tempfile.mkdtemp(
@@ -132,16 +111,29 @@ class ImportGamesService:
         created_images_directory = False
 
         try:
-            # Primera etapa: copiar los archivos al staging.
-            staged_roms, staged_covers, completed_bytes = self._stage_files(
+            # Primera etapa: preparar ROMs y convertir portadas.
+            staged_roms, staged_covers = self._stage_files(
                 staging_directory=staging_directory,
                 system_directory=system_directory,
                 items=normalized_items,
                 cover_destinations=cover_destinations,
-                completed_bytes=completed_bytes,
-                total_bytes=total_bytes,
-                progress_callback=progress_callback,
             )
+
+            # El tamaño real de cada archivo staged ya es conocido.
+            # Cada archivo se copiará una vez al destino definitivo.
+            total_bytes = sum(
+                staged.stat().st_size * 2 for staged, _ in staged_roms + staged_covers
+            )
+
+            total_bytes = max(total_bytes, 1)
+            completed_bytes = 0
+
+            if progress_callback is not None:
+                progress_callback(
+                    completed_bytes,
+                    total_bytes,
+                    "Preparando transferencia...",
+                )
 
             # Crear el directorio de portadas si es necesario.
             if staged_covers and images_directory is None:
@@ -149,7 +141,7 @@ class ImportGamesService:
                 images_directory.mkdir()
                 created_images_directory = True
 
-            # Segunda etapa: copiar las ROMs al destino definitivo.
+            # Segunda etapa: copiar ROMs al destino definitivo.
             for staged, destination in staged_roms:
                 completed_bytes = self._copy_exclusive(
                     source=staged,
@@ -162,12 +154,10 @@ class ImportGamesService:
 
                 created_roms.append(destination)
 
-            # Segunda etapa: copiar las portadas al destino definitivo.
+            # Segunda etapa: copiar portadas PNG.
             for staged, destination in staged_covers:
                 if images_directory is None:
-                    raise RuntimeError(
-                        "No se pudo preparar el directorio de imágenes."
-                    )
+                    raise RuntimeError("No se pudo preparar el directorio de imágenes.")
 
                 completed_bytes = self._copy_exclusive(
                     source=staged,
@@ -210,6 +200,13 @@ class ImportGamesService:
                 delimiter=analysis.delimiter,
             )
 
+            if progress_callback is not None:
+                progress_callback(
+                    total_bytes,
+                    total_bytes,
+                    "Importación completada.",
+                )
+
             return ImportGamesResult(
                 imported_entries=new_entries,
                 imported_roms=tuple(created_roms),
@@ -234,7 +231,6 @@ class ImportGamesService:
             raise
 
         finally:
-            # Eliminar staging independientemente del resultado.
             shutil.rmtree(
                 staging_directory,
                 ignore_errors=True,
@@ -262,7 +258,6 @@ class ImportGamesService:
         items: Sequence[GameImportItem],
     ) -> tuple[GameImportItem, ...]:
         normalized: list[GameImportItem] = []
-
         filenames: set[str] = set()
 
         source_paths = [Path(item.source_path) for item in items]
@@ -375,7 +370,10 @@ class ImportGamesService:
         return directory
 
     @staticmethod
-    def _safe_cover_filename(title: str, extension: str) -> str:
+    def _safe_cover_filename(
+        title: str,
+        extension: str,
+    ) -> str:
         filename = re.sub(
             r'[<>:"/\\|?*\x00-\x1f]',
             "_",
@@ -431,7 +429,7 @@ class ImportGamesService:
 
             filename = self._safe_cover_filename(
                 item.title,
-                item.cover_path.suffix.lower(),
+                ".png",
             )
 
             if filename.casefold() in existing_names:
@@ -440,6 +438,7 @@ class ImportGamesService:
                 )
 
             existing_names.add(filename.casefold())
+
             destinations[index] = target_directory / filename
 
         return destinations
@@ -450,15 +449,11 @@ class ImportGamesService:
         system_directory: Path,
         items: Sequence[GameImportItem],
         cover_destinations: dict[int, Path],
-        completed_bytes: int,
-        total_bytes: int,
-        progress_callback: ProgressCallback | None,
     ) -> tuple[
         list[tuple[Path, Path]],
         list[tuple[Path, Path]],
-        int,
     ]:
-        """Copia los archivos al staging informando el progreso real."""
+        """Prepara ROMs y convierte portadas a PNG en staging."""
 
         staged_roms: list[tuple[Path, Path]] = []
         staged_covers: list[tuple[Path, Path]] = []
@@ -466,13 +461,9 @@ class ImportGamesService:
         for index, item in enumerate(items):
             staged_rom = staging_directory / f"rom_{index}"
 
-            completed_bytes = ImportGamesService._copy_with_progress(
-                source=item.source_path,
-                destination=staged_rom,
-                completed_bytes=completed_bytes,
-                total_bytes=total_bytes,
-                progress_callback=progress_callback,
-                display_name=f"Preparando ROM: {item.source_path.name}",
+            shutil.copy2(
+                item.source_path,
+                staged_rom,
             )
 
             staged_roms.append(
@@ -483,15 +474,11 @@ class ImportGamesService:
             )
 
             if item.cover_path is not None:
-                staged_cover = staging_directory / f"cover_{index}"
+                staged_cover = staging_directory / f"cover_{index}.png"
 
-                completed_bytes = ImportGamesService._copy_with_progress(
+                PngCoverConverter.convert(
                     source=item.cover_path,
                     destination=staged_cover,
-                    completed_bytes=completed_bytes,
-                    total_bytes=total_bytes,
-                    progress_callback=progress_callback,
-                    display_name=f"Preparando portada: {item.cover_path.name}",
                 )
 
                 staged_covers.append(
@@ -501,7 +488,7 @@ class ImportGamesService:
                     )
                 )
 
-        return staged_roms, staged_covers, completed_bytes
+        return staged_roms, staged_covers
 
     @staticmethod
     def _copy_exclusive(
@@ -514,7 +501,10 @@ class ImportGamesService:
     ) -> int:
         """Copia sin sobrescribir archivos existentes."""
 
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.parent.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
 
         return ImportGamesService._copy_with_progress(
             source=source,
@@ -560,10 +550,11 @@ class ImportGamesService:
                         )
                         last_reported = completed_bytes
 
-            shutil.copystat(source, destination)
+            shutil.copystat(
+                source,
+                destination,
+            )
 
-            # Notificar también al terminar archivos pequeños
-            # y completar el último bloque de archivos grandes.
             if progress_callback is not None:
                 progress_callback(
                     completed_bytes,
@@ -574,6 +565,5 @@ class ImportGamesService:
             return completed_bytes
 
         except Exception:
-            # Eliminar únicamente el archivo creado por esta operación.
             destination.unlink(missing_ok=True)
             raise

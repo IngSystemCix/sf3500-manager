@@ -4,7 +4,7 @@ from pathlib import Path
 from sf3500_manager.domain.models.catalog_entry import CatalogEntry
 from sf3500_manager.domain.models.game_assets import GameAssets
 
-IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+IMAGE_EXTENSIONS = {".png"}
 
 
 def normalize_name(value: str) -> str:
