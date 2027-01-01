@@ -1,4 +1,3 @@
-
 import unicodedata
 from pathlib import Path
 
