@@ -1,4 +1,3 @@
-
 from dataclasses import replace
 from pathlib import Path
 
@@ -141,9 +140,7 @@ def test_sanitizes_or_rejects_invalid_game_filenames(
                 source_image,
             )
 
-        assert not images_directory.exists() or list(
-            images_directory.iterdir()
-        ) == []
+        assert not images_directory.exists() or list(images_directory.iterdir()) == []
         return
 
     result = update_service.execute(

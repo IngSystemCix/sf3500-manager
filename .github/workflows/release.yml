@@ -1,0 +1,182 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish Windows release
+    runs-on: windows-latest
+
+    steps:
+      # 1. Obtener código fuente
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Instalar uv
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      # 3. Configurar Python
+      - name: Set up Python
+        run: uv python install 3.12
+
+      # 4. Instalar dependencias bloqueadas
+      - name: Install dependencies
+        run: uv sync --locked --all-groups
+
+      # 5. Validar versión del tag
+      - name: Validate release version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $tagVersion = "${{ github.ref_name }}"
+
+          if ($tagVersion -notmatch '^v\d+\.\d+\.\d+$') {
+              throw "Invalid release tag: $tagVersion. Expected format: vX.Y.Z"
+          }
+
+          $tagVersion = $tagVersion.Substring(1)
+          $projectVersion = (uv version --short).Trim()
+
+          if ($tagVersion -ne $projectVersion) {
+              throw "Tag version ($tagVersion) does not match project version ($projectVersion)."
+          }
+
+          Write-Host "Release version validated: $projectVersion"
+
+      # 6. Verificar calidad del código
+      - name: Run Ruff
+        run: uv run --locked ruff check src/ tests/
+
+      # 7. Verificar formato
+      - name: Check formatting
+        run: uv run --locked ruff format --check src/ tests/
+
+      # 8. Ejecutar pruebas
+      - name: Run tests
+        run: uv run --locked pytest
+
+      # 9. Compilar ejecutable
+      - name: Build executable
+        run: uv run --locked pyinstaller --clean --noconfirm SF3500-Manager.spec
+
+      # 10. Validar compilación y archivos requeridos
+      - name: Validate build output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $exe = "dist/SF3500-Manager/SF3500-Manager.exe"
+          $internal = "dist/SF3500-Manager/_internal"
+
+          if (!(Test-Path $exe -PathType Leaf)) {
+              throw "Executable not found: $exe"
+          }
+
+          if (!(Test-Path $internal -PathType Container)) {
+              throw "Internal directory not found: $internal"
+          }
+
+          if (!(Test-Path "README.md" -PathType Leaf)) {
+              throw "README.md not found."
+          }
+
+          if (!(Test-Path "LICENSE" -PathType Leaf)) {
+              throw "LICENSE not found."
+          }
+
+          Write-Host "Build validated successfully."
+
+      # 11. Preparar distribución portable
+      - name: Prepare portable distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $version = "${{ github.ref_name }}"
+          $packageName = "SF3500-Manager-$version"
+          $staging = "release/$packageName"
+
+          New-Item -ItemType Directory -Force $staging | Out-Null
+
+          Copy-Item "dist/SF3500-Manager/*" `
+            -Destination $staging `
+            -Recurse -Force
+
+          Copy-Item "README.md" -Destination $staging
+          Copy-Item "LICENSE" -Destination $staging
+
+          if (!(Test-Path "$staging/SF3500-Manager.exe" -PathType Leaf)) {
+              throw "Executable missing from portable distribution."
+          }
+
+          Write-Host "Portable distribution prepared: $staging"
+
+      # 12. Crear ZIP y checksum SHA-256
+      - name: Create ZIP and SHA256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $version = "${{ github.ref_name }}"
+          $packageName = "SF3500-Manager-$version"
+
+          $zip = "$packageName-windows-x64.zip"
+          $zipPath = "release/$zip"
+
+          Compress-Archive `
+            -Path "release/$packageName" `
+            -DestinationPath $zipPath `
+            -CompressionLevel Optimal
+
+          if (!(Test-Path $zipPath -PathType Leaf)) {
+              throw "ZIP archive was not created."
+          }
+
+          $hash = Get-FileHash $zipPath -Algorithm SHA256
+
+          "$($hash.Hash)  $zip" |
+            Out-File "release/$zip.sha256" -Encoding ascii
+
+          Write-Host "ZIP created: $zipPath"
+          Write-Host "SHA256: $($hash.Hash)"
+
+      # 13. Publicar GitHub Release
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $version = "${{ github.ref_name }}"
+          $packageName = "SF3500-Manager-$version"
+
+          $zip = "release/$packageName-windows-x64.zip"
+          $checksum = "$zip.sha256"
+
+          gh release create $version `
+            $zip `
+            $checksum `
+            --repo "${{ github.repository }}" `
+            --title "SF3500 Manager $version" `
+            --generate-notes
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to publish GitHub Release."
+          }
+
+          Write-Host "GitHub Release published successfully."

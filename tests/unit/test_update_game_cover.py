@@ -138,9 +138,7 @@ def test_preserves_previous_cover_when_conversion_fails(
         ambiguous_cover=False,
     )
 
-    service = UpdateGameCoverService(
-        FakeCoverConverter(should_fail=True)
-    )
+    service = UpdateGameCoverService(FakeCoverConverter(should_fail=True))
 
     with pytest.raises(ValueError, match="Error simulado"):
         service.execute(
@@ -306,9 +304,7 @@ def test_rolls_back_new_cover_when_removing_old_cover_fails(
         missing_ok: bool = False,
     ) -> None:
         if path == old_cover:
-            raise PermissionError(
-                "Error simulado al eliminar la portada anterior."
-            )
+            raise PermissionError("Error simulado al eliminar la portada anterior.")
 
         original_unlink(path, missing_ok=missing_ok)
 
@@ -359,9 +355,7 @@ def test_reports_error_when_rollback_also_fails(
         missing_ok: bool = False,
     ) -> None:
         if path in (old_cover, images / "Crash Team Racing.png"):
-            raise PermissionError(
-                f"Error simulado al eliminar: {path.name}"
-            )
+            raise PermissionError(f"Error simulado al eliminar: {path.name}")
 
         original_unlink(path, missing_ok=missing_ok)
 

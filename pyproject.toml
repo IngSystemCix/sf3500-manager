@@ -34,6 +34,7 @@ build-backend = "hatchling.build"
 dev = [
     "hatchling>=1.33.0",
     "mypy>=2.5.0",
+    "pyinstaller>=6.22.3",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.8",
