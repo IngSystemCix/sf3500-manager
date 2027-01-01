@@ -1,3 +1,4 @@
+
 import unicodedata
 from pathlib import Path
 
@@ -25,17 +26,29 @@ class AssociateGameAssetsService:
 
         root = Path(system_directory)
 
-        if not root.is_dir():
+        if root.is_symlink() or root.is_junction() or not root.is_dir():
             raise ValueError(f"Directorio no válido: {root}")
 
-        images_directory = self._find_images_directory(root)
+        try:
+            resolved_root = root.resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise ValueError(f"Directorio no válido: {root}") from None
+
+        images_directory = self._find_images_directory(
+            root,
+            resolved_root,
+        )
 
         image_index = self._index_images(images_directory)
 
         results: list[GameAssets] = []
 
         for entry in entries:
-            game_path = self._find_game_file(root, entry.filename)
+            game_path = self._find_game_file(
+                root,
+                entry.filename,
+                resolved_root,
+            )
 
             # Primero se busca por el título mostrado.
             # Si no hay coincidencia, se utiliza el nombre del
@@ -67,20 +80,58 @@ class AssociateGameAssetsService:
         return results
 
     @staticmethod
-    def _find_images_directory(root: Path) -> Path | None:
+    def _is_symlink_or_junction(path: Path) -> bool:
+        """Detecta enlaces simbólicos y junctions de Windows."""
+
+        try:
+            return path.is_symlink() or path.is_junction()
+        except OSError:
+            return True
+
+    @classmethod
+    def _find_images_directory(
+        cls,
+        root: Path,
+        resolved_root: Path,
+    ) -> Path | None:
+        """Busca un directorio images real dentro del sistema."""
+
         try:
             for item in root.iterdir():
-                if item.is_dir() and item.name.casefold() == "images":
-                    return item
+                if item.name.casefold() != "images":
+                    continue
+
+                # No seguir enlaces simbólicos ni junctions.
+                if cls._is_symlink_or_junction(item):
+                    continue
+
+                if not item.is_dir():
+                    continue
+
+                try:
+                    resolved_images = item.resolve(strict=True)
+
+                    # Garantiza que images sea un hijo directo
+                    # del directorio real del sistema.
+                    if resolved_images.parent != resolved_root:
+                        continue
+
+                except (OSError, RuntimeError):
+                    continue
+
+                return item
+
         except OSError:
-            pass
+            return None
 
         return None
 
-    @staticmethod
+    @classmethod
     def _index_images(
+        cls,
         directory: Path | None,
     ) -> dict[str, list[Path]]:
+        """Indexa imágenes sin seguir enlaces externos."""
 
         index: dict[str, list[Path]] = {}
 
@@ -88,39 +139,69 @@ class AssociateGameAssetsService:
             return index
 
         try:
+            resolved_directory = directory.resolve(strict=True)
+
+            if (
+                cls._is_symlink_or_junction(directory)
+                or not resolved_directory.is_dir()
+            ):
+                return index
+
             for image in directory.iterdir():
                 if (
-                    image.is_file()
-                    and not image.is_symlink()
-                    and image.suffix.casefold() in IMAGE_EXTENSIONS
+                    cls._is_symlink_or_junction(image)
+                    or not image.is_file()
+                    or image.suffix.casefold() not in IMAGE_EXTENSIONS
                 ):
-                    key = normalize_name(image.stem)
+                    continue
 
-                    if key:
-                        index.setdefault(key, []).append(image)
+                try:
+                    resolved_image = image.resolve(strict=True)
+
+                    if resolved_image.parent != resolved_directory:
+                        continue
+
+                except (OSError, RuntimeError):
+                    continue
+
+                key = normalize_name(image.stem)
+
+                if key:
+                    index.setdefault(key, []).append(image)
 
         except OSError:
             return index
 
         return index
 
-    @staticmethod
+    @classmethod
     def _find_game_file(
+        cls,
         root: Path,
         filename: str,
+        resolved_root: Path,
     ) -> Path | None:
+        """Busca un archivo de juego directamente dentro del sistema."""
 
         candidate = root / filename
 
-        try:
-            if (
-                candidate.is_file()
-                and not candidate.is_symlink()
-                and candidate.parent.resolve() == root.resolve()
-            ):
-                return candidate
-        except OSError:
-            return None
+        def is_valid_game_file(path: Path) -> bool:
+            try:
+                if cls._is_symlink_or_junction(path):
+                    return False
+
+                if not path.is_file():
+                    return False
+
+                resolved_path = path.resolve(strict=True)
+
+                return resolved_path.parent == resolved_root
+
+            except (OSError, RuntimeError):
+                return False
+
+        if is_valid_game_file(candidate):
+            return candidate
 
         # Windows normalmente no distingue mayúsculas de minúsculas,
         # pero esta búsqueda también permite trabajar en otros sistemas.
@@ -128,9 +209,8 @@ class AssociateGameAssetsService:
             matches = [
                 item
                 for item in root.iterdir()
-                if item.is_file()
-                and not item.is_symlink()
-                and item.name.casefold() == filename.casefold()
+                if item.name.casefold() == filename.casefold()
+                and is_valid_game_file(item)
             ]
 
             if len(matches) == 1:
